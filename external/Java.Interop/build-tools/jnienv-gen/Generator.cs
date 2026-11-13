@@ -260,7 +260,7 @@ namespace Xamarin.Java.Interop
 					}
 					o.WriteLine (");");
 					if (entry.Throws)
-						o.WriteLine ("\t\t\tIntPtr thrown = JniNativeMethods.ExceptionOccurred (__env);");
+						o.WriteLine ("\t\t\tIntPtr thrown = JniNativeMethods.ExceptionCheck (__env) != 0 ? JniNativeMethods.ExceptionOccurred (__env) : IntPtr.Zero;");
 					CleanupParameters (o, entry.Parameters);
 					RaiseException (o, entry);
 					if (is_void) {
