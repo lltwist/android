@@ -18,7 +18,16 @@ namespace Java.Interop {
 
 		// Every live JniEnvironmentInfo, so JniRuntime.Dispose() can still reach the ones
 		// belonging to it. Touched once per thread and once per teardown, never per call.
-		static  readonly    List<JniEnvironmentInfo>    AllInfos    = new List<JniEnvironmentInfo> ();
+		static  List<JniEnvironmentInfo>?   s_allInfos;
+
+		static  List<JniEnvironmentInfo>    AllInfos    => s_allInfos ?? CreateAllInfos ();
+
+		[MethodImpl (MethodImplOptions.NoInlining)]
+		static  List<JniEnvironmentInfo>    CreateAllInfos ()
+		{
+			Interlocked.CompareExchange (ref s_allInfos, new List<JniEnvironmentInfo> (), null);
+			return s_allInfos!;
+		}
 
 		internal    static  JniEnvironmentInfo[]    GetAllEnvironmentInfos ()
 		{
