@@ -203,7 +203,7 @@ namespace Java.Interop
 				var peeked  = PeekPeer (reference);
 				if (peeked != null &&
 						(targetType == null ||
-							targetType.IsAssignableFrom (peeked.GetType ()))) {
+							targetType.IsInstanceOfType (peeked))) {
 					return peeked;
 				}
 				return CreatePeer (ref reference, JniObjectReferenceOptions.Copy, targetType);
