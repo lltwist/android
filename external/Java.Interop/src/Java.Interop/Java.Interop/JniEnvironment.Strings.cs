@@ -37,12 +37,13 @@ namespace Java.Interop
 			{
 				if (!value.IsValid)
 					return null;
-				int len = JniEnvironment.Strings.GetStringLength (value);
-				var p   = JniEnvironment.Strings.GetStringChars (value, null);
 				try {
-					return new string ((char*) p, 0, len);
+					int len = JniEnvironment.Strings.GetStringLength (value);
+					return string.Create (len, value, static (chars, reference) => {
+						fixed (char* p = chars)
+							GetStringRegion (reference, 0, chars.Length, p);
+					});
 				} finally {
-					JniEnvironment.Strings.ReleaseStringChars (value, p);
 					JniObjectReference.Dispose (ref value, transfer);
 				}
 			}
