@@ -68,7 +68,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvoke<#= returnType.ManagedType #>StaticRedirect (m, self, parameters<#= byRefParamDecl #>)) {
+					if (m.StaticRedirect != null && TryInvoke<#= returnType.ManagedType #>StaticRedirect (m, self, parameters<#= byRefParamDecl #>)) {
 						<#= returnByRefParam #>;
 					}
 
@@ -88,7 +88,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvoke<#= returnType.ManagedType #>StaticRedirect (m, self, parameters<#= byRefParamDecl #>)) {
+						if (m.StaticRedirect != null && TryInvoke<#= returnType.ManagedType #>StaticRedirect (m, self, parameters<#= byRefParamDecl #>)) {
 							<#= returnByRefParam #>;
 						}
 						<#= setByRefParam #>JniEnvironment.InstanceMethods.Call<#= returnType.JniCallType #>Method (self.PeerReference, m, parameters);
@@ -97,7 +97,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvoke<#= returnType.ManagedType #>StaticRedirect (n, self, parameters<#= byRefParamDecl #>)) {
+						if (n.StaticRedirect != null && TryInvoke<#= returnType.ManagedType #>StaticRedirect (n, self, parameters<#= byRefParamDecl #>)) {
 							<#= returnByRefParam #>;
 						}
 						<#= setByRefParam #>JniEnvironment.InstanceMethods.CallNonvirtual<#= returnType.JniCallType #>Method (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -115,7 +115,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvoke<#= returnType.ManagedType #>StaticRedirect (m, self, parameters<#= byRefParamDecl #>)) {
+					if (m.StaticRedirect != null && TryInvoke<#= returnType.ManagedType #>StaticRedirect (m, self, parameters<#= byRefParamDecl #>)) {
 						<#= returnByRefParam #>;
 					}
 					<#= setByRefParam #>JniEnvironment.InstanceMethods.CallNonvirtual<#= returnType.JniCallType #>Method (self.PeerReference, JniPeerType.PeerReference, m, parameters);

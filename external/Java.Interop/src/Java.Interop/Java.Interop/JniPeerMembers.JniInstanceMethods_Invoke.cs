@@ -36,7 +36,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeVoidStaticRedirect (m, self, parameters)) {
+					if (m.StaticRedirect != null && TryInvokeVoidStaticRedirect (m, self, parameters)) {
 						return;
 					}
 
@@ -56,7 +56,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeVoidStaticRedirect (m, self, parameters)) {
+						if (m.StaticRedirect != null && TryInvokeVoidStaticRedirect (m, self, parameters)) {
 							return;
 						}
 						JniEnvironment.InstanceMethods.CallVoidMethod (self.PeerReference, m, parameters);
@@ -65,7 +65,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeVoidStaticRedirect (n, self, parameters)) {
+						if (n.StaticRedirect != null && TryInvokeVoidStaticRedirect (n, self, parameters)) {
 							return;
 						}
 						JniEnvironment.InstanceMethods.CallNonvirtualVoidMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -83,7 +83,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeVoidStaticRedirect (m, self, parameters)) {
+					if (m.StaticRedirect != null && TryInvokeVoidStaticRedirect (m, self, parameters)) {
 						return;
 					}
 					JniEnvironment.InstanceMethods.CallNonvirtualVoidMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -121,7 +121,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeBooleanStaticRedirect (m, self, parameters, out bool r)) {
+					if (m.StaticRedirect != null && TryInvokeBooleanStaticRedirect (m, self, parameters, out bool r)) {
 						return r;
 					}
 
@@ -141,7 +141,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeBooleanStaticRedirect (m, self, parameters, out bool r)) {
+						if (m.StaticRedirect != null && TryInvokeBooleanStaticRedirect (m, self, parameters, out bool r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallBooleanMethod (self.PeerReference, m, parameters);
@@ -150,7 +150,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeBooleanStaticRedirect (n, self, parameters, out bool r)) {
+						if (n.StaticRedirect != null && TryInvokeBooleanStaticRedirect (n, self, parameters, out bool r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualBooleanMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -168,7 +168,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeBooleanStaticRedirect (m, self, parameters, out bool r)) {
+					if (m.StaticRedirect != null && TryInvokeBooleanStaticRedirect (m, self, parameters, out bool r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualBooleanMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -206,7 +206,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeSByteStaticRedirect (m, self, parameters, out sbyte r)) {
+					if (m.StaticRedirect != null && TryInvokeSByteStaticRedirect (m, self, parameters, out sbyte r)) {
 						return r;
 					}
 
@@ -226,7 +226,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeSByteStaticRedirect (m, self, parameters, out sbyte r)) {
+						if (m.StaticRedirect != null && TryInvokeSByteStaticRedirect (m, self, parameters, out sbyte r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallByteMethod (self.PeerReference, m, parameters);
@@ -235,7 +235,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeSByteStaticRedirect (n, self, parameters, out sbyte r)) {
+						if (n.StaticRedirect != null && TryInvokeSByteStaticRedirect (n, self, parameters, out sbyte r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualByteMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -253,7 +253,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeSByteStaticRedirect (m, self, parameters, out sbyte r)) {
+					if (m.StaticRedirect != null && TryInvokeSByteStaticRedirect (m, self, parameters, out sbyte r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualByteMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -291,7 +291,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeCharStaticRedirect (m, self, parameters, out char r)) {
+					if (m.StaticRedirect != null && TryInvokeCharStaticRedirect (m, self, parameters, out char r)) {
 						return r;
 					}
 
@@ -311,7 +311,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeCharStaticRedirect (m, self, parameters, out char r)) {
+						if (m.StaticRedirect != null && TryInvokeCharStaticRedirect (m, self, parameters, out char r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallCharMethod (self.PeerReference, m, parameters);
@@ -320,7 +320,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeCharStaticRedirect (n, self, parameters, out char r)) {
+						if (n.StaticRedirect != null && TryInvokeCharStaticRedirect (n, self, parameters, out char r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualCharMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -338,7 +338,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeCharStaticRedirect (m, self, parameters, out char r)) {
+					if (m.StaticRedirect != null && TryInvokeCharStaticRedirect (m, self, parameters, out char r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualCharMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -376,7 +376,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeInt16StaticRedirect (m, self, parameters, out short r)) {
+					if (m.StaticRedirect != null && TryInvokeInt16StaticRedirect (m, self, parameters, out short r)) {
 						return r;
 					}
 
@@ -396,7 +396,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeInt16StaticRedirect (m, self, parameters, out short r)) {
+						if (m.StaticRedirect != null && TryInvokeInt16StaticRedirect (m, self, parameters, out short r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallShortMethod (self.PeerReference, m, parameters);
@@ -405,7 +405,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeInt16StaticRedirect (n, self, parameters, out short r)) {
+						if (n.StaticRedirect != null && TryInvokeInt16StaticRedirect (n, self, parameters, out short r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualShortMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -423,7 +423,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeInt16StaticRedirect (m, self, parameters, out short r)) {
+					if (m.StaticRedirect != null && TryInvokeInt16StaticRedirect (m, self, parameters, out short r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualShortMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -461,7 +461,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeInt32StaticRedirect (m, self, parameters, out int r)) {
+					if (m.StaticRedirect != null && TryInvokeInt32StaticRedirect (m, self, parameters, out int r)) {
 						return r;
 					}
 
@@ -481,7 +481,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeInt32StaticRedirect (m, self, parameters, out int r)) {
+						if (m.StaticRedirect != null && TryInvokeInt32StaticRedirect (m, self, parameters, out int r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallIntMethod (self.PeerReference, m, parameters);
@@ -490,7 +490,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeInt32StaticRedirect (n, self, parameters, out int r)) {
+						if (n.StaticRedirect != null && TryInvokeInt32StaticRedirect (n, self, parameters, out int r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualIntMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -508,7 +508,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeInt32StaticRedirect (m, self, parameters, out int r)) {
+					if (m.StaticRedirect != null && TryInvokeInt32StaticRedirect (m, self, parameters, out int r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualIntMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -546,7 +546,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeInt64StaticRedirect (m, self, parameters, out long r)) {
+					if (m.StaticRedirect != null && TryInvokeInt64StaticRedirect (m, self, parameters, out long r)) {
 						return r;
 					}
 
@@ -566,7 +566,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeInt64StaticRedirect (m, self, parameters, out long r)) {
+						if (m.StaticRedirect != null && TryInvokeInt64StaticRedirect (m, self, parameters, out long r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallLongMethod (self.PeerReference, m, parameters);
@@ -575,7 +575,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeInt64StaticRedirect (n, self, parameters, out long r)) {
+						if (n.StaticRedirect != null && TryInvokeInt64StaticRedirect (n, self, parameters, out long r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualLongMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -593,7 +593,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeInt64StaticRedirect (m, self, parameters, out long r)) {
+					if (m.StaticRedirect != null && TryInvokeInt64StaticRedirect (m, self, parameters, out long r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualLongMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -631,7 +631,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeSingleStaticRedirect (m, self, parameters, out float r)) {
+					if (m.StaticRedirect != null && TryInvokeSingleStaticRedirect (m, self, parameters, out float r)) {
 						return r;
 					}
 
@@ -651,7 +651,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeSingleStaticRedirect (m, self, parameters, out float r)) {
+						if (m.StaticRedirect != null && TryInvokeSingleStaticRedirect (m, self, parameters, out float r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallFloatMethod (self.PeerReference, m, parameters);
@@ -660,7 +660,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeSingleStaticRedirect (n, self, parameters, out float r)) {
+						if (n.StaticRedirect != null && TryInvokeSingleStaticRedirect (n, self, parameters, out float r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualFloatMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -678,7 +678,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeSingleStaticRedirect (m, self, parameters, out float r)) {
+					if (m.StaticRedirect != null && TryInvokeSingleStaticRedirect (m, self, parameters, out float r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualFloatMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -716,7 +716,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeDoubleStaticRedirect (m, self, parameters, out double r)) {
+					if (m.StaticRedirect != null && TryInvokeDoubleStaticRedirect (m, self, parameters, out double r)) {
 						return r;
 					}
 
@@ -736,7 +736,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeDoubleStaticRedirect (m, self, parameters, out double r)) {
+						if (m.StaticRedirect != null && TryInvokeDoubleStaticRedirect (m, self, parameters, out double r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallDoubleMethod (self.PeerReference, m, parameters);
@@ -745,7 +745,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeDoubleStaticRedirect (n, self, parameters, out double r)) {
+						if (n.StaticRedirect != null && TryInvokeDoubleStaticRedirect (n, self, parameters, out double r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualDoubleMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -763,7 +763,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeDoubleStaticRedirect (m, self, parameters, out double r)) {
+					if (m.StaticRedirect != null && TryInvokeDoubleStaticRedirect (m, self, parameters, out double r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualDoubleMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
@@ -801,7 +801,7 @@ namespace Java.Interop {
 
 				try {
 					var m   = GetMethodInfo (encodedMember);
-					if (TryInvokeObjectStaticRedirect (m, self, parameters, out JniObjectReference r)) {
+					if (m.StaticRedirect != null && TryInvokeObjectStaticRedirect (m, self, parameters, out JniObjectReference r)) {
 						return r;
 					}
 
@@ -821,7 +821,7 @@ namespace Java.Interop {
 					var declaringType   = DeclaringType;
 					if (Members.UsesVirtualDispatch (self, declaringType)) {
 						var m   = GetMethodInfo (encodedMember);
-						if (TryInvokeObjectStaticRedirect (m, self, parameters, out JniObjectReference r)) {
+						if (m.StaticRedirect != null && TryInvokeObjectStaticRedirect (m, self, parameters, out JniObjectReference r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallObjectMethod (self.PeerReference, m, parameters);
@@ -830,7 +830,7 @@ namespace Java.Interop {
 					var j = Members.GetPeerMembers (self);
 					var n = j.InstanceMethods.GetMethodInfo (encodedMember);
 					do {
-						if (TryInvokeObjectStaticRedirect (n, self, parameters, out JniObjectReference r)) {
+						if (n.StaticRedirect != null && TryInvokeObjectStaticRedirect (n, self, parameters, out JniObjectReference r)) {
 							return r;
 						}
 						r = JniEnvironment.InstanceMethods.CallNonvirtualObjectMethod (self.PeerReference, j.JniPeerType.PeerReference, n, parameters);
@@ -848,7 +848,7 @@ namespace Java.Interop {
 
 				var m   = GetMethodInfo (encodedMember);
 				try {
-					if (TryInvokeObjectStaticRedirect (m, self, parameters, out JniObjectReference r)) {
+					if (m.StaticRedirect != null && TryInvokeObjectStaticRedirect (m, self, parameters, out JniObjectReference r)) {
 						return r;
 					}
 					r = JniEnvironment.InstanceMethods.CallNonvirtualObjectMethod (self.PeerReference, JniPeerType.PeerReference, m, parameters);
