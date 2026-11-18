@@ -120,6 +120,12 @@ namespace Android.Runtime {
 	}
 
 	internal class AndroidObjectReferenceManager : JniRuntime.JniObjectReferenceManager {
+		const int ForcedCollectionIntervalMilliseconds = 1000;
+		const int ForcedCollectionGrowth = 2048;
+
+		static long lastForcedCollectionTicks;
+		static int lastForcedCollectionCount;
+
 		public override int GlobalReferenceCount {
 			get {return RuntimeNativeMethods._monodroid_gref_get ();}
 		}
@@ -236,12 +242,42 @@ namespace Android.Runtime {
 			}
 
 			if (gc >= JNIEnvInit.gref_gc_threshold) {
-				Logger.Log (LogLevel.Warn, "monodroid-gc", gc + " outstanding GREFs. Performing a full GC!");
-				System.GC.WaitForPendingFinalizers ();
-				System.GC.Collect ();
+				if (ShouldForceCollection (gc)) {
+					Logger.Log (LogLevel.Warn, "monodroid-gc", gc + " outstanding GREFs. Performing a full GC!");
+					System.GC.WaitForPendingFinalizers ();
+					System.GC.Collect ();
+				}
+			} else if (Volatile.Read (ref lastForcedCollectionCount) != 0) {
+				Volatile.Write (ref lastForcedCollectionCount, 0);
 			}
 
 			return r;
+		}
+
+		// Peers that die in a collection give their global references back only after the GC bridge and the
+		// finalizer have run, and live peers never do, so the count stays above the threshold after a forced GC.
+		// Forcing one on every new reference from there turned a single GC into one blocking GC per peer.
+		// Collect again once the interval has passed and the count has grown since the last forced GC (or dipped
+		// under the threshold in between), and unconditionally only in the last stretch before the table's limit.
+		static bool ShouldForceCollection (int count)
+		{
+			long limit = (long) JNIEnvInit.gref_gc_threshold * 10 / 9;
+			if (count >= limit - limit / 64) {
+				return true;
+			}
+
+			long now = Environment.TickCount64;
+			long last = Interlocked.Read (ref lastForcedCollectionTicks);
+			int baseline = Volatile.Read (ref lastForcedCollectionCount);
+			if (last != 0 &&
+					(now - last < ForcedCollectionIntervalMilliseconds ||
+					 (baseline != 0 && count - baseline < ForcedCollectionGrowth))) {
+				return false;
+			}
+
+			Interlocked.Exchange (ref lastForcedCollectionTicks, now);
+			Volatile.Write (ref lastForcedCollectionCount, count);
+			return true;
 		}
 
 		static byte GetObjectRefType (JniObjectReferenceType type)
