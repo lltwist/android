@@ -15,6 +15,7 @@ static class RuntimeFeature
 	const bool UseTypeMapAttributesForJavaDictionaryValueTypeLookupsEnabledByDefault = false;
 	const bool ObjectReferenceLoggingEnabledByDefault = false;
 	const bool ManagedToJavaUsesAssemblyFullNameEnabledByDefault = false;
+	const bool GCBridgeContextValidationEnabledByDefault = false;
 
 	const string FeatureSwitchPrefix = "Microsoft.Android.Runtime.RuntimeFeature.";
 	const string StartupHookProviderSwitch = "System.StartupHookProvider.IsSupported";
@@ -60,4 +61,10 @@ static class RuntimeFeature
 	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (ManagedToJavaUsesAssemblyFullName)}")]
 	internal static bool ManagedToJavaUsesAssemblyFullName { get; } =
 		AppContext.TryGetSwitch ($"{FeatureSwitchPrefix}{nameof (ManagedToJavaUsesAssemblyFullName)}", out bool isEnabled) ? isEnabled : ManagedToJavaUsesAssemblyFullNameEnabledByDefault;
+
+	// Enabled for Debug builds: every context the GC bridge passes back is checked against the contexts this
+	// process allocated, which costs a lock and a dictionary lookup per peer inside the bridge window.
+	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (GCBridgeContextValidation)}")]
+	internal static bool GCBridgeContextValidation { get; } =
+		AppContext.TryGetSwitch ($"{FeatureSwitchPrefix}{nameof (GCBridgeContextValidation)}", out bool isEnabled) ? isEnabled : GCBridgeContextValidationEnabledByDefault;
 }

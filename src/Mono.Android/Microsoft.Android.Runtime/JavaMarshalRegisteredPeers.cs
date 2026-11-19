@@ -36,6 +36,8 @@ static class JavaMarshalRegisteredPeers
 	static readonly ConcurrentQueue<IntPtr> CollectedContexts = new ();
 	static readonly Lock s_instancesLock = new ();
 
+	const int BridgeThreadLockTimeoutMilliseconds = 5;
+
 	static readonly object initializeLock = new ();
 	static bool initialized;
 
@@ -68,30 +70,56 @@ static class JavaMarshalRegisteredPeers
 				HandleContext* context = (HandleContext*)contextPtr;
 
 				lock (s_instancesLock) {
-					Remove (context);
+					RemoveCollectedContext (context);
 				}
 
 				HandleContext.Free (ref context);
 			}
+		}
+	}
 
-			void Remove (HandleContext* context)
-			{
-				int key = context->PeerIdentityHashCode;
-				if (!RegisteredInstances.TryGetValue (key, out RegisteredPeerBucket peers))
+	// Runs on the GC bridge thread once a round has finished, so that the first thread to create or release a
+	// peer after a mass death does not pay for all of the cleanup. It must not wait for s_instancesLock: a thread
+	// holding it can be blocked in a weak reference read until the next bridge round, which needs this thread.
+	// Whatever is left over when the lock is busy is collected by the next AddPeer/RemovePeer as before.
+	static void CollectPeersOnBridgeThread ()
+	{
+		unsafe {
+			while (!CollectedContexts.IsEmpty) {
+				if (!s_instancesLock.TryEnter (BridgeThreadLockTimeoutMilliseconds))
 					return;
 
-				for (int i = peers.Count - 1; i >= 0; i--) {
-					if (peers [i].BelongsToContext (context)) {
-						peers.RemoveAt (i);
-					}
+				HandleContext* context;
+				try {
+					if (!CollectedContexts.TryDequeue (out IntPtr contextPtr))
+						return;
+					context = (HandleContext*)contextPtr;
+					RemoveCollectedContext (context);
+				} finally {
+					s_instancesLock.Exit ();
 				}
 
-				if (peers.Count == 0) {
-					RegisteredInstances.Remove (key);
-				} else {
-					RegisteredInstances [key] = peers;
-				}
+				HandleContext.Free (ref context);
 			}
+		}
+	}
+
+	static unsafe void RemoveCollectedContext (HandleContext* context)
+	{
+		int key = context->PeerIdentityHashCode;
+		if (!RegisteredInstances.TryGetValue (key, out RegisteredPeerBucket peers))
+			return;
+
+		for (int i = peers.Count - 1; i >= 0; i--) {
+			if (peers [i].BelongsToContext (context)) {
+				peers.RemoveAt (i);
+			}
+		}
+
+		if (peers.Count == 0) {
+			RegisteredInstances.Remove (key);
+		} else {
+			RegisteredInstances [key] = peers;
 		}
 	}
 
@@ -410,6 +438,8 @@ static class JavaMarshalRegisteredPeers
 
 		int identityHashCode;
 		IntPtr controlBlock;
+		// The native bridge only reads the two fields above.
+		IntPtr gcHandle;
 
 		public int PeerIdentityHashCode => identityHashCode;
 		public bool IsCollected
@@ -434,6 +464,10 @@ static class JavaMarshalRegisteredPeers
 
 		public static GCHandle GetAssociatedGCHandle (HandleContext* context)
 		{
+			if (!RuntimeFeature.GCBridgeContextValidation) {
+				return GCHandle.FromIntPtr (context->gcHandle);
+			}
+
 			lock (referenceTrackingHandles) {
 				if (!referenceTrackingHandles.TryGetValue ((IntPtr) context, out GCHandle handle)) {
 					throw new InvalidOperationException ("Unknown reference tracking handle.");
@@ -486,8 +520,11 @@ static class JavaMarshalRegisteredPeers
 			context->controlBlock = peer.JniObjectReferenceControlBlock;
 
 			GCHandle handle = JavaMarshal.CreateReferenceTrackingHandle (peer, context);
-			lock (referenceTrackingHandles) {
-				referenceTrackingHandles [(IntPtr) context] = handle;
+			context->gcHandle = GCHandle.ToIntPtr (handle);
+			if (RuntimeFeature.GCBridgeContextValidation) {
+				lock (referenceTrackingHandles) {
+					referenceTrackingHandles [(IntPtr) context] = handle;
+				}
 			}
 
 			return context;
@@ -499,8 +536,10 @@ static class JavaMarshalRegisteredPeers
 				return;
 			}
 
-			lock (referenceTrackingHandles) {
-				referenceTrackingHandles.Remove ((IntPtr)context);
+			if (RuntimeFeature.GCBridgeContextValidation) {
+				lock (referenceTrackingHandles) {
+					referenceTrackingHandles.Remove ((IntPtr)context);
+				}
 			}
 
 			NativeMemory.Free (context);
@@ -515,7 +554,9 @@ static class JavaMarshalRegisteredPeers
 			throw new ArgumentNullException (nameof (mcr), "MarkCrossReferencesArgs should never be null.");
 		}
 
-		HandleContext.EnsureAllContextsAreOurs (mcr);
+		if (RuntimeFeature.GCBridgeContextValidation) {
+			HandleContext.EnsureAllContextsAreOurs (mcr);
+		}
 	}
 
 	[UnmanagedCallersOnly]
@@ -533,6 +574,7 @@ static class JavaMarshalRegisteredPeers
 #pragma warning restore CA1416
 
 		AndroidRuntimeInternal.NotifyBridgeProcessingFinished ();
+		CollectPeersOnBridgeThread ();
 	}
 
 	static unsafe ReadOnlySpan<GCHandle> ProcessCollectedContexts (MarkCrossReferencesArgs* mcr)
