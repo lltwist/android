@@ -206,6 +206,21 @@ namespace Xamarin.Java.Interop
 				if (returnType != "void") {
 					o.Write ("return ");
 				}
+				if (entry.SuppressGCTransition) {
+					o.WriteLine ("RuntimeFeature.JniSuppressGCTransition");
+					o.Write ("\t\t\t\t? ((delegate* unmanaged[SuppressGCTransition] <IntPtr");
+					foreach (var p in entry.Parameters) {
+						o.Write (", ");
+						o.Write (p.Type.GetMarshalType (isReturn: false, isPinvoke: true));
+					}
+					o.Write ($", {returnType}>) (*((JNIEnv**)env))->{entry.Name}) (env");
+					foreach (var p in entry.Parameters) {
+						o.Write (", ");
+						o.Write (Escape (p.Name));
+					}
+					o.WriteLine (")");
+					o.Write ("\t\t\t\t: ");
+				}
 				o.Write ($"(*((JNIEnv**)env))->{entry.Name} (env");
 				foreach (var p in entry.Parameters) {
 					o.Write (", ");
@@ -469,6 +484,12 @@ namespace Xamarin.Java.Interop
 
 		// If the JNI function can throw an exception (ExceptionOccurred needs to be invoked)
 		public bool Throws;
+
+		// ART implements the function as a leaf that never enters the runnable state, so with
+		// RuntimeFeature.JniSuppressGCTransition it is called without a GC transition. CheckJNI
+		// wraps every function in ScopedObjectAccess, which is why this is a switch and not the
+		// function pointer type.
+		public bool SuppressGCTransition;
 
 		private string visibility;
 		public string Visibility {

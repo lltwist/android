@@ -1999,6 +1999,7 @@ namespace Xamarin.Java.Interop
 				Prototype     = "jboolean    (*ExceptionCheck)(JNIEnv*);",
 				ReturnType    = "jboolean",
 				Parameters    = new ParamInfo [] {},
+				SuppressGCTransition = true,
 			},
 			new JniFunction {
 				DeclaringType = NIOSupportCategory,

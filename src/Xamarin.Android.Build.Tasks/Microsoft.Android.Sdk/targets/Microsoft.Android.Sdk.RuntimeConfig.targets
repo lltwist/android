@@ -19,6 +19,9 @@ See: https://github.com/dotnet/runtime/blob/b13715b6984889a709ba29ea8a1961db469f
     <!-- Internal switch: validate the contexts the GC bridge passes back on non-trimmed (Debug) builds only. -->
     <_AndroidEnableGCBridgeContextValidation Condition=" '$(_AndroidEnableGCBridgeContextValidation)' == '' And '$(PublishTrimmed)' == 'true' ">false</_AndroidEnableGCBridgeContextValidation>
     <_AndroidEnableGCBridgeContextValidation Condition=" '$(_AndroidEnableGCBridgeContextValidation)' == '' And '$(PublishTrimmed)' != 'true' ">true</_AndroidEnableGCBridgeContextValidation>
+    <!-- Internal switch: call ExceptionCheck without a GC transition. Debuggable apps run under CheckJNI, which enters
+         ART's runnable state in every JNI function, so they keep the transition. -->
+    <_AndroidJniSuppressGCTransition Condition=" '$(_AndroidJniSuppressGCTransition)' == '' And '$(PublishTrimmed)' == 'true' And '$(AndroidIncludeDebugSymbols)' != 'true' ">true</_AndroidJniSuppressGCTransition>
     <!-- Enable .NET runtime crash reporting before Android's signal chaining takes place.
          See: https://github.com/dotnet/runtime/pull/123735 -->
     <_AndroidEnableDiagnosticCrashReporting Condition=" '$(_AndroidEnableDiagnosticCrashReporting)' == '' ">true</_AndroidEnableDiagnosticCrashReporting>
@@ -75,6 +78,11 @@ See: https://github.com/dotnet/runtime/blob/b13715b6984889a709ba29ea8a1961db469f
     <RuntimeHostConfigurationOption Include="Microsoft.Android.Runtime.RuntimeFeature.GCBridgeContextValidation"
         Condition="'$(_AndroidEnableGCBridgeContextValidation)' != ''"
         Value="$(_AndroidEnableGCBridgeContextValidation)"
+        Trim="true"
+    />
+    <RuntimeHostConfigurationOption Include="Java.Interop.RuntimeFeature.JniSuppressGCTransition"
+        Condition="'$(_AndroidJniSuppressGCTransition)' != ''"
+        Value="$(_AndroidJniSuppressGCTransition)"
         Trim="true"
     />
     <!-- https://github.com/dotnet/runtime/pull/123735 -->
