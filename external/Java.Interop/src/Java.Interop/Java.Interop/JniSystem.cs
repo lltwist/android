@@ -17,28 +17,41 @@ namespace Java.Interop
 		// Read on every crossing that resolves a peer, so the per-call cache validity checks
 		// in TypeRef/GetCachedStaticMethod and the argument validation in the generated
 		// wrapper are worth skipping once the class and method are known.
-		static IntPtr _systemClassHandle;
-		static IntPtr _identityHashCodeId;
+		// The class and the method are published together as one immutable object: two separate
+		// statics could be seen by another thread with the method set and the class still zero,
+		// which CheckJNI rejects.
+		sealed class IdentityHashCodeBinding {
+			public readonly IntPtr  SystemClass;
+			public readonly IntPtr  Method;
+
+			public IdentityHashCodeBinding (IntPtr systemClass, IntPtr method)
+			{
+				SystemClass = systemClass;
+				Method      = method;
+			}
+		}
+
+		static IdentityHashCodeBinding? _identityHashCodeBinding;
 
 		[MethodImpl (MethodImplOptions.NoInlining)]
-		static void BindIdentityHashCode ()
+		static IdentityHashCodeBinding BindIdentityHashCode ()
 		{
 			var type = TypeRef;
 			type.GetCachedStaticMethod (ref _identityHashCode, "identityHashCode", "(Ljava/lang/Object;)I");
-			_systemClassHandle  = type.PeerReference.Handle;
-			_identityHashCodeId = _identityHashCode.ID;
+			var binding = new IdentityHashCodeBinding (type.PeerReference.Handle, _identityHashCode.ID);
+			_identityHashCodeBinding = binding;
+			return binding;
 		}
 
 		internal static unsafe int IdentityHashCode (JniObjectReference value)
 		{
-			if (_identityHashCodeId == IntPtr.Zero)
-				BindIdentityHashCode ();
+			var binding = _identityHashCodeBinding ?? BindIdentityHashCode ();
 
 			var args = stackalloc JniArgumentValue [1];
 			args [0] = new JniArgumentValue (value);
 
 			IntPtr __env = JniEnvironment.EnvironmentPointer;
-			var tmp = JniNativeMethods.CallStaticIntMethodA (__env, _systemClassHandle, _identityHashCodeId, (IntPtr) args);
+			var tmp = JniNativeMethods.CallStaticIntMethodA (__env, binding.SystemClass, binding.Method, (IntPtr) args);
 			if (JniNativeMethods.ExceptionCheck (__env) != 0) {
 				Exception? __e = JniEnvironment.GetExceptionForLastThrowable (JniNativeMethods.ExceptionOccurred (__env));
 				if (__e != null)
