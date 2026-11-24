@@ -16,9 +16,15 @@ static class RuntimeFeature
 	const bool ObjectReferenceLoggingEnabledByDefault = false;
 	const bool ManagedToJavaUsesAssemblyFullNameEnabledByDefault = false;
 	const bool GCBridgeContextValidationEnabledByDefault = false;
+	const bool GCBridgeStatisticsEnabledByDefault = false;
 
 	const string FeatureSwitchPrefix = "Microsoft.Android.Runtime.RuntimeFeature.";
 	const string StartupHookProviderSwitch = "System.StartupHookProvider.IsSupported";
+
+	// Diagnostic only: one log line per GC bridge round with the managed types of the candidates.
+	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (GCBridgeStatistics)}")]
+	internal static bool GCBridgeStatistics { get; } =
+		AppContext.TryGetSwitch ($"{FeatureSwitchPrefix}{nameof (GCBridgeStatistics)}", out bool isEnabled) ? isEnabled : GCBridgeStatisticsEnabledByDefault;
 
 	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (IsMonoRuntime)}")]
 	internal static bool IsMonoRuntime { get; } =

@@ -30,7 +30,7 @@ namespace Microsoft.Android.Runtime;
 /// down: stopping the detached bridge-processing thread is not supported by the runtime.
 /// </para>
 /// </remarks>
-static class JavaMarshalRegisteredPeers
+static partial class JavaMarshalRegisteredPeers
 {
 	static readonly Dictionary<int, RegisteredPeerBucket> RegisteredInstances = new ();
 	static readonly ConcurrentQueue<IntPtr> CollectedContexts = new ();
@@ -557,6 +557,10 @@ static class JavaMarshalRegisteredPeers
 		if (RuntimeFeature.GCBridgeContextValidation) {
 			HandleContext.EnsureAllContextsAreOurs (mcr);
 		}
+
+		if (RuntimeFeature.GCBridgeStatistics) {
+			GCBridgeStatistics.Begin (mcr);
+		}
 	}
 
 	[UnmanagedCallersOnly]
@@ -574,6 +578,9 @@ static class JavaMarshalRegisteredPeers
 #pragma warning restore CA1416
 
 		AndroidRuntimeInternal.NotifyBridgeProcessingFinished ();
+		if (RuntimeFeature.GCBridgeStatistics) {
+			GCBridgeStatistics.End ();
+		}
 		CollectPeersOnBridgeThread ();
 	}
 
@@ -608,6 +615,10 @@ static class JavaMarshalRegisteredPeers
 			}
 
 			GCHandle handle = HandleContext.GetAssociatedGCHandle (context);
+
+			if (RuntimeFeature.GCBridgeStatistics) {
+				GCBridgeStatistics.Collected (handle);
+			}
 
 			// Note: modifying the RegisteredInstances dictionary while processing the collected contexts
 			// is tricky and can lead to deadlocks, so we remember which contexts were collected and we will free
