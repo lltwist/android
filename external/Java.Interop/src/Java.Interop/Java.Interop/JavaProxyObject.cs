@@ -16,6 +16,9 @@ namespace Java.Interop {
 		static  readonly    ConditionalWeakTable<object, JavaProxyObject>   CachedValues    = new ConditionalWeakTable<object, JavaProxyObject> ();
 		static              bool                                            nativeMethodsRegistered;
 
+		[ThreadStatic]
+		static              WeakReference<JavaProxyObject?>?                bridgeRoundProbe;
+
 		static void RegisterNativeMethods ()
 		{
 			unsafe {
@@ -77,16 +80,39 @@ namespace Java.Interop {
 			if (value == null)
 				return null;
 
+			JavaProxyObject? cached;
 			lock (CachedValues) {
-				if (CachedValues.TryGetValue (value, out var proxy))
-					return proxy;
-				// Register before JavaObject's constructor allocates the Java peer.
-				if (!nativeMethodsRegistered)
-					RegisterNativeMethods ();
-				proxy = new JavaProxyObject (value);
-				CachedValues.Add (value, proxy);
-				return proxy;
+				if (!CachedValues.TryGetValue (value, out cached))
+					return AddProxy (value);
 			}
+
+			// A GC bridge round can collect the Java object of a cached proxy that the table keeps alive only through
+			// `value`. A weak reference read waits for the round exactly when the proxy is one of its candidates, so the
+			// proxy is not used before the round decides about it.
+			var probe = bridgeRoundProbe ??= new WeakReference<JavaProxyObject?> (null);
+			probe.SetTarget (cached);
+			probe.TryGetTarget (out _);
+			probe.SetTarget (null);
+			if (cached.PeerReference.IsValid)
+				return cached;
+
+			// The bridge collected the proxy's Java object while the table kept the proxy alive through `value`.
+			lock (CachedValues) {
+				if (CachedValues.TryGetValue (value, out var current) && !ReferenceEquals (current, cached))
+					return current;
+				CachedValues.Remove (value);
+				return AddProxy (value);
+			}
+		}
+
+		static JavaProxyObject AddProxy (object value)
+		{
+			// Register before JavaObject's constructor allocates the Java peer.
+			if (!nativeMethodsRegistered)
+				RegisterNativeMethods ();
+			var proxy = new JavaProxyObject (value);
+			CachedValues.Add (value, proxy);
+			return proxy;
 		}
 
 		[UnmanagedCallersOnly]

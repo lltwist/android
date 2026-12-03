@@ -408,6 +408,9 @@ sealed partial class TrimmableTypeMapValueManager : JniRuntime.JniValueManager
 	{
 		static readonly ConditionalWeakTable<object, TrimmableJavaProxyObject> CachedValues = new ();
 
+		[ThreadStatic]
+		static WeakReference<TrimmableJavaProxyObject?>? t_bridgeRoundProbe;
+
 		private TrimmableJavaProxyObject (object value) => Value = value;
 
 		// This class is not meant to be instantiated from the Java side, so make the parameterless constructor
@@ -420,9 +423,36 @@ sealed partial class TrimmableTypeMapValueManager : JniRuntime.JniValueManager
 		{
 			ArgumentNullException.ThrowIfNull (value);
 
+			TrimmableJavaProxyObject? cached;
 			lock (CachedValues) {
-				return CachedValues.GetOrAdd (value, static (value) => new TrimmableJavaProxyObject (value));
+				if (!CachedValues.TryGetValue (value, out cached))
+					return AddProxy (value);
 			}
+
+			// A GC bridge round can collect the Java object of a cached proxy that the table keeps alive only through
+			// `value`. A weak reference read waits for the round exactly when the proxy is one of its candidates, so the
+			// proxy is not used before the round decides about it.
+			var probe = t_bridgeRoundProbe ??= new WeakReference<TrimmableJavaProxyObject?> (null);
+			probe.SetTarget (cached);
+			probe.TryGetTarget (out _);
+			probe.SetTarget (null);
+			if (cached.PeerReference.IsValid)
+				return cached;
+
+			// The bridge collected the proxy's Java object while the table kept the proxy alive through `value`.
+			lock (CachedValues) {
+				if (CachedValues.TryGetValue (value, out var current) && !ReferenceEquals (current, cached))
+					return current;
+				CachedValues.Remove (value);
+				return AddProxy (value);
+			}
+		}
+
+		static TrimmableJavaProxyObject AddProxy (object value)
+		{
+			var proxy = new TrimmableJavaProxyObject (value);
+			CachedValues.Add (value, proxy);
+			return proxy;
 		}
 	}
 }
