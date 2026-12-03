@@ -253,6 +253,12 @@ static partial class JavaMarshalRegisteredPeers
 		if (value == null)
 			throw new ArgumentNullException (nameof (value));
 
+		// The weak reference of another peer in the bucket waits while that peer is a candidate of a GC bridge round in
+		// flight, and the wait would hold s_instancesLock, stalling every other lookup. A registration carries the control
+		// block of its peer, which never changes while the peer is registered and is freed only after RemovePeer, so a
+		// registration with another block belongs to another peer and is skipped without reading its weak reference.
+		IntPtr controlBlock = value.JniObjectReferenceControlBlock;
+
 		lock (s_instancesLock) {
 			int key = value.JniIdentityHashCode;
 			if (!RegisteredInstances.TryGetValue (key, out RegisteredPeerBucket peers))
@@ -260,6 +266,8 @@ static partial class JavaMarshalRegisteredPeers
 
 			for (int i = peers.Count - 1; i >= 0; i--) {
 				ReferenceTrackingHandle peer = peers [i];
+				if (controlBlock != IntPtr.Zero && !peer.MayBelongTo (controlBlock))
+					continue;
 				IJavaPeerable? target = peer.Target;
 				if (ReferenceEquals (value, target)) {
 					peers.RemoveAt (i);
@@ -400,6 +408,9 @@ static partial class JavaMarshalRegisteredPeers
 		public bool BelongsToContext (HandleContext* context)
 			=> _context == context;
 
+		public bool MayBelongTo (IntPtr controlBlock)
+			=> _context == null || _context->ControlBlock == IntPtr.Zero || _context->ControlBlock == controlBlock;
+
 		public ReferenceTrackingHandle (IJavaPeerable peer)
 		{
 			_context = HandleContext.Alloc (peer);
@@ -442,6 +453,7 @@ static partial class JavaMarshalRegisteredPeers
 		IntPtr gcHandle;
 
 		public int PeerIdentityHashCode => identityHashCode;
+		public IntPtr ControlBlock => controlBlock;
 		public bool IsCollected
 		{
 			get
