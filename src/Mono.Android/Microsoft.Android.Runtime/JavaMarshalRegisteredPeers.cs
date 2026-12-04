@@ -45,6 +45,12 @@ static partial class JavaMarshalRegisteredPeers
 	[ThreadStatic]
 	static WeakReference<object?>? t_bridgeRoundProbe;
 
+	// Peers disposed while they were retained candidates of a GC bridge round in flight, whose JNI reference and
+	// registration are released once the round has ended. Guarded by itself; s_deferredDisposalLock serializes releases.
+	static readonly List<IJavaPeerable> s_deferredDisposals = [];
+	static readonly Lock s_deferredDisposalLock = new ();
+	static int s_deferredDisposalCount;
+
 	/// <summary>
 	/// Performs the one-shot, process-global GC-bridge initialization the first time it is
 	/// called; subsequent calls return immediately. See <see cref="JavaMarshalRegisteredPeers"/>
@@ -258,15 +264,19 @@ static partial class JavaMarshalRegisteredPeers
 			for (int i = peers.Count - 1; i >= 0; i--) {
 				if (strongReference) {
 					PeerAcquisition acquisition = peers [i].TryAcquire (reference, out IJavaPeerable? acquired);
-					if (acquisition == PeerAcquisition.Acquired)
+					if (acquisition == PeerAcquisition.Acquired) {
+						if (IsDisposalDeferred (acquired!))
+							continue;
 						return acquired;
+					}
 					if (acquisition == PeerAcquisition.NotFound)
 						continue;
 					strongReference = false;
 				}
 
 				if (peers [i].Target is IJavaPeerable peer
-					&& JniEnvironment.Types.IsSameObject (reference, peer.PeerReference))
+					&& JniEnvironment.Types.IsSameObject (reference, peer.PeerReference)
+					&& !IsDisposalDeferred (peer))
 				{
 					return peer;
 				}
@@ -319,6 +329,159 @@ static partial class JavaMarshalRegisteredPeers
 			else
 				RegisteredInstances [key] = peers;
 		}
+	}
+
+	// Disposes `value` without waiting for the GC bridge round in flight when a thread has retained the peer in it, e.g.
+	// a Runnable that disposes itself at the end of Run (). The bridge thread reads the peer's context and control block
+	// until the round ends, so only the peer's Disposed () runs now; the JNI reference and the registration are released
+	// once the round has ended. Until then the peer keeps a valid PeerReference (Handle != IntPtr.Zero, so checks for a
+	// disposed peer by its handle pass, and calls into Java on it still work), and lookups do not return it: a Java
+	// callback on the object in that time gets a new peer that is not registered. The release does not log the
+	// "Disposing PeerReference" gref line of JniValueManager.DisposePeer.
+	// Returns false when the caller has to dispose the peer as usual.
+	internal static bool DisposePeerAfterBridgeRound (IJavaPeerable value)
+	{
+		if (!RuntimeFeature.GCBridgePeerAcquisition)
+			return false;
+		if (!IsBridgeRoundInFlight) {
+			DisposeDeferredPeers (onBridgeThread: false);
+			return false;
+		}
+		if (value == null || !value.PeerReference.IsValid)
+			return false;
+		if (IsDisposalDeferred (value))
+			return true;
+		if (GetBridgeRoundCandidacy (value) != BridgeRoundCandidacy.Retained)
+			return false;
+
+		value.Disposed ();
+
+		lock (s_deferredDisposals) {
+			if (IndexOfDeferredDisposal (value) >= 0)
+				return true;
+			s_deferredDisposals.Add (value);
+			Volatile.Write (ref s_deferredDisposalCount, s_deferredDisposals.Count);
+			if (RuntimeFeature.GCBridgeStatistics)
+				GCBridgeStatistics.Deferred (s_deferredDisposals.Count);
+		}
+
+		// The end of the round releases the deferred peers; if that happened since the check above, nothing would release
+		// this one until the next round. Not before the round is no longer in flight: the round stops being published
+		// before BridgeProcessingFinished, which still reads the contexts of all its candidates. A peer added after the
+		// bridge thread's release took its snapshot but before the flag is cleared is left to the next release.
+		if (!IsBridgeRoundInFlight)
+			DisposeDeferredPeers (onBridgeThread: false);
+		return true;
+	}
+
+	static bool IsDisposalDeferred (IJavaPeerable peer)
+	{
+		if (Volatile.Read (ref s_deferredDisposalCount) == 0)
+			return false;
+		lock (s_deferredDisposals) {
+			return IndexOfDeferredDisposal (peer) >= 0;
+		}
+	}
+
+	// By reference: a binding's Equals can call into Java.
+	static int IndexOfDeferredDisposal (IJavaPeerable peer)
+	{
+		for (int i = 0; i < s_deferredDisposals.Count; i++) {
+			if (ReferenceEquals (s_deferredDisposals [i], peer))
+				return i;
+		}
+		return -1;
+	}
+
+	// Releases the deferred peers that are no longer candidates of a round. A peer deferred in a round published before
+	// an earlier round's end released its peers stays until its own round ends. On the bridge thread it must not wait
+	// for the locks, for the same reason as CollectPeersOnBridgeThread; what is left is released by the next
+	// DisposePeerAfterBridgeRound outside a round, or at the end of the next round.
+	static void DisposeDeferredPeers (bool onBridgeThread)
+	{
+		if (Volatile.Read (ref s_deferredDisposalCount) == 0)
+			return;
+
+		int timeout = onBridgeThread ? BridgeThreadLockTimeoutMilliseconds : Timeout.Infinite;
+		if (!s_deferredDisposalLock.TryEnter (timeout))
+			return;
+		try {
+			IJavaPeerable[] deferred;
+			lock (s_deferredDisposals) {
+				deferred = s_deferredDisposals.ToArray ();
+			}
+
+			foreach (IJavaPeerable value in deferred) {
+				if (!s_instancesLock.TryEnter (timeout))
+					return;
+				bool removed;
+				try {
+					removed = TryRemoveDeferredPeer (value);
+				} finally {
+					s_instancesLock.Exit ();
+				}
+				if (!removed)
+					continue;
+
+				var h = value.PeerReference;
+				JniObjectReference.Dispose (ref h);
+				value.SetPeerReference (new JniObjectReference ());
+				GC.SuppressFinalize (value);
+
+				lock (s_deferredDisposals) {
+					s_deferredDisposals.RemoveAt (IndexOfDeferredDisposal (value));
+					Volatile.Write (ref s_deferredDisposalCount, s_deferredDisposals.Count);
+				}
+				if (RuntimeFeature.GCBridgeStatistics)
+					GCBridgeStatistics.Released (onBridgeThread);
+			}
+		} finally {
+			s_deferredDisposalLock.Exit ();
+		}
+	}
+
+	// Called with s_instancesLock held. Removes the registration of `value` unless the peer is still a candidate of a
+	// round; it is no candidate then, so reading its weak reference in ReferenceTrackingHandle.Dispose does not wait.
+	static bool TryRemoveDeferredPeer (IJavaPeerable value)
+	{
+		IntPtr controlBlock = value.JniObjectReferenceControlBlock;
+		int key = value.JniIdentityHashCode;
+		if (!RegisteredInstances.TryGetValue (key, out RegisteredPeerBucket peers))
+			return true;
+
+		for (int i = peers.Count - 1; i >= 0; i--) {
+			ReferenceTrackingHandle peer = peers [i];
+			if (!peer.TryGetBridgeRoundCandidacy (controlBlock, out BridgeRoundCandidacy candidacy))
+				continue;
+			if (candidacy != BridgeRoundCandidacy.None)
+				return false;
+
+			peers.RemoveAt (i);
+			peer.Dispose ();
+			if (peers.Count == 0)
+				RegisteredInstances.Remove (key);
+			else
+				RegisteredInstances [key] = peers;
+			return true;
+		}
+		return true;
+	}
+
+	static BridgeRoundCandidacy GetBridgeRoundCandidacy (IJavaPeerable value)
+	{
+		IntPtr controlBlock = value.JniObjectReferenceControlBlock;
+		if (controlBlock == IntPtr.Zero)
+			return BridgeRoundCandidacy.Unretained;
+
+		lock (s_instancesLock) {
+			if (!RegisteredInstances.TryGetValue (value.JniIdentityHashCode, out RegisteredPeerBucket peers))
+				return BridgeRoundCandidacy.None;
+			for (int i = peers.Count - 1; i >= 0; i--) {
+				if (peers [i].TryGetBridgeRoundCandidacy (controlBlock, out BridgeRoundCandidacy candidacy))
+					return candidacy;
+			}
+		}
+		return BridgeRoundCandidacy.None;
 	}
 
 	public static void FinalizePeer (IJavaPeerable value)
@@ -399,6 +562,13 @@ static partial class JavaMarshalRegisteredPeers
 		Unproven = 2,
 	}
 
+	enum BridgeRoundCandidacy
+	{
+		None = 0,
+		Retained = 1,
+		Unretained = 2,
+	}
+
 	struct RegisteredPeerBucket
 	{
 		ReferenceTrackingHandle _first;
@@ -473,6 +643,16 @@ static partial class JavaMarshalRegisteredPeers
 
 		public bool MayBelongTo (IntPtr controlBlock)
 			=> _context == null || _context->ControlBlock == IntPtr.Zero || _context->ControlBlock == controlBlock;
+
+		// The caller holds s_instancesLock, which keeps the context from being freed.
+		public bool TryGetBridgeRoundCandidacy (IntPtr controlBlock, out BridgeRoundCandidacy candidacy)
+		{
+			candidacy = BridgeRoundCandidacy.None;
+			if (_context == null || _context->ControlBlock != controlBlock)
+				return false;
+			candidacy = (BridgeRoundCandidacy) RuntimeNativeMethods.clr_gc_bridge_peer_candidacy ((IntPtr) _context);
+			return true;
+		}
 
 		public ReferenceTrackingHandle (IJavaPeerable peer)
 		{
@@ -692,6 +872,7 @@ static partial class JavaMarshalRegisteredPeers
 #pragma warning restore CA1416
 
 		AndroidRuntimeInternal.NotifyBridgeProcessingFinished ();
+		DisposeDeferredPeers (onBridgeThread: true);
 		if (RuntimeFeature.GCBridgeStatistics) {
 			GCBridgeStatistics.End ();
 		}

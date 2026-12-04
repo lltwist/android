@@ -91,6 +91,9 @@ namespace {
 		if (entrypoint_name == "clr_gc_bridge_acquire_peer"sv) {
 			return reinterpret_cast<void*> (&clr_gc_bridge_acquire_peer);
 		}
+		if (entrypoint_name == "clr_gc_bridge_peer_candidacy"sv) {
+			return reinterpret_cast<void*> (&clr_gc_bridge_peer_candidacy);
+		}
 		if (entrypoint_name == "clr_gc_bridge_get_round_state"sv) {
 			return reinterpret_cast<void*> (&clr_gc_bridge_get_round_state);
 		}

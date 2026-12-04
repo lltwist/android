@@ -75,6 +75,12 @@ sealed class JavaMarshalValueManager : JniRuntime.ReflectionJniValueManager
 		JavaMarshalRegisteredPeers.RemovePeer (value);
 	}
 
+	public override void DisposePeer (IJavaPeerable value)
+	{
+		if (!JavaMarshalRegisteredPeers.DisposePeerAfterBridgeRound (value))
+			base.DisposePeer (value);
+	}
+
 	public override void FinalizePeer (IJavaPeerable value)
 	{
 		JavaMarshalRegisteredPeers.FinalizePeer (value);

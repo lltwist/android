@@ -77,6 +77,13 @@ public:
 		Unproven = 2,
 	};
 
+	enum class Candidacy : int32_t
+	{
+		None = 0,
+		Retained = 1,
+		Unretained = 2,
+	};
+
 	enum Phase : uint32_t
 	{
 		Published = 0,
@@ -93,6 +100,7 @@ public:
 	static void publish (MarkCrossReferencesArgs *args) noexcept;
 	static auto state () noexcept -> const BridgeRoundState*;
 	static auto acquire (JNIEnv *env, HandleContext *context, jobject reference, uint32_t *round) noexcept -> AcquireResult;
+	static auto candidacy (HandleContext *context) noexcept -> Candidacy;
 
 	// Called on the bridge processing thread; begin_weakening and end_cleanup with the lock held.
 	static void begin (MarkCrossReferencesArgs *args) noexcept;

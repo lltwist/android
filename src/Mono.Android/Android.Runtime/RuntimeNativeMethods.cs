@@ -143,6 +143,10 @@ namespace Android.Runtime
 
 		[LibraryImport (RuntimeConstants.InternalDllName)]
 		[UnmanagedCallConv (CallConvs = new[] { typeof (CallConvCdecl) })]
+		internal static partial int clr_gc_bridge_peer_candidacy (IntPtr context);
+
+		[LibraryImport (RuntimeConstants.InternalDllName)]
+		[UnmanagedCallConv (CallConvs = new[] { typeof (CallConvCdecl) })]
 		internal static partial void* clr_gc_bridge_get_round_state ();
 
 		[MethodImplAttribute(MethodImplOptions.InternalCall)]

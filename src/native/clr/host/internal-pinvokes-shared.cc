@@ -57,6 +57,11 @@ int32_t clr_gc_bridge_acquire_peer (JNIEnv *env, HandleContext *context, jobject
 	return static_cast<int32_t> (BridgeRound::acquire (env, context, reference, round));
 }
 
+int32_t clr_gc_bridge_peer_candidacy (HandleContext *context) noexcept
+{
+	return static_cast<int32_t> (BridgeRound::candidacy (context));
+}
+
 const BridgeRoundState* clr_gc_bridge_get_round_state () noexcept
 {
 	return BridgeRound::state ();

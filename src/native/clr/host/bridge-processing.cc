@@ -120,6 +120,26 @@ auto BridgeRound::acquire (JNIEnv *env, HandleContext *context, jobject referenc
 	return AcquireResult::Acquired;
 }
 
+// Whether `context` is a candidate of the round whose arguments are published, that is, of a round that has not ended,
+// and whether a thread has retained its component. A retained component keeps its global references and the bridge
+// thread does not delete them, but it still reads the context and its control block until the round ends.
+auto BridgeRound::candidacy (HandleContext *context) noexcept -> Candidacy
+{
+	abort_if_invalid_pointer_argument (context, "context");
+
+	lock_guard guard { lock };
+	MarkCrossReferencesArgs *args = __atomic_load_n (&published_args, __ATOMIC_ACQUIRE);
+	if (args == nullptr) {
+		return Candidacy::None;
+	}
+
+	index (args);
+	if (context->bridge_round != indexed_round) {
+		return Candidacy::None;
+	}
+	return (component_flags [context->bridge_component] & Retained) != 0 ? Candidacy::Retained : Candidacy::Unretained;
+}
+
 void BridgeRound::begin (MarkCrossReferencesArgs *args) noexcept
 {
 	lock_guard guard { lock };

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Java;
 using System.Text;
+using System.Threading;
 
 namespace Microsoft.Android.Runtime;
 
@@ -59,6 +60,25 @@ static partial class JavaMarshalRegisteredPeers
 				types [type] = (counts.Candidates, counts.Collected + 1);
 		}
 
+		// Deferred disposals since the previous line; any thread updates them.
+		static int deferred, releasedOnBridgeThread, releasedLater, deferredMax;
+
+		public static void Deferred (int pending)
+		{
+			Interlocked.Increment (ref deferred);
+			int max;
+			while (pending > (max = Volatile.Read (ref deferredMax)) && Interlocked.CompareExchange (ref deferredMax, pending, max) != max) {
+			}
+		}
+
+		public static void Released (bool onBridgeThread)
+		{
+			if (onBridgeThread)
+				Interlocked.Increment (ref releasedOnBridgeThread);
+			else
+				Interlocked.Increment (ref releasedLater);
+		}
+
 		public static void End ()
 		{
 			double ms = Stopwatch.GetElapsedTime (startTicks).TotalMilliseconds;
@@ -71,6 +91,8 @@ static partial class JavaMarshalRegisteredPeers
 				text.Append (CultureInfo.InvariantCulture,
 					$" acquired={state->Acquired [0]}/{state->Acquired [1]}/{state->Acquired [2]}/{state->Acquired [3]}/{state->Acquired [4]}/{state->Acquired [5]} candidates={state->AcquiredCandidates} retained={state->RetainedComponents} promoted={state->Promoted} promotefail={state->PromoteFailures} lockmax_us={state->LockWaitMaxMicroseconds} sameobjmax_us={state->SameObjectMaxMicroseconds} retainmax_us={state->RetainMaxMicroseconds}");
 			}
+			text.Append (CultureInfo.InvariantCulture,
+				$" deferred={Interlocked.Exchange (ref deferred, 0)} released_bridge={Interlocked.Exchange (ref releasedOnBridgeThread, 0)} released_later={Interlocked.Exchange (ref releasedLater, 0)} deferredmax={Interlocked.Exchange (ref deferredMax, 0)}");
 			var sorted = new List<KeyValuePair<Type, (int Candidates, int Collected)>> (types);
 			sorted.Sort ((a, b) => b.Value.Candidates.CompareTo (a.Value.Candidates));
 			var items = new List<string> ();
