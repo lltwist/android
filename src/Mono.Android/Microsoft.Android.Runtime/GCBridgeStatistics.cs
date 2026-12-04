@@ -66,6 +66,11 @@ static partial class JavaMarshalRegisteredPeers
 			var text = new StringBuilder ();
 			text.Append (CultureInfo.InvariantCulture,
 				$"bridgestats round={round} ms={ms:0.#} components={components} multi={multiObjectComponents} objects={objects} xrefs={crossReferences} collected={collected} untyped={untyped} gc0={gc0} gc1={gc1} gc2={gc2}");
+			if (s_bridgeRound != null) {
+				BridgeRoundState* state = s_bridgeRound;
+				text.Append (CultureInfo.InvariantCulture,
+					$" acquired={state->Acquired [0]}/{state->Acquired [1]}/{state->Acquired [2]}/{state->Acquired [3]}/{state->Acquired [4]}/{state->Acquired [5]} candidates={state->AcquiredCandidates} retained={state->RetainedComponents} promoted={state->Promoted} promotefail={state->PromoteFailures} lockmax_us={state->LockWaitMaxMicroseconds} sameobjmax_us={state->SameObjectMaxMicroseconds} retainmax_us={state->RetainMaxMicroseconds}");
+			}
 			var sorted = new List<KeyValuePair<Type, (int Candidates, int Collected)>> (types);
 			sorted.Sort ((a, b) => b.Value.Candidates.CompareTo (a.Value.Candidates));
 			var items = new List<string> ();

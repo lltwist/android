@@ -1,14 +1,307 @@
 #include <cinttypes>
 #include <cstdlib>
+#include <ctime>
 #include <unistd.h>
 
 #include <host/bridge-processing.hh>
 #include <host/host-common.hh>
 #include <host/runtime-util.hh>
 #include <runtime-base/logger.hh>
+#include <runtime-base/mutex.hh>
 #include <shared/helpers.hh>
 
 using namespace xamarin::android;
+
+namespace {
+	uint64_t monotonic_ns () noexcept
+	{
+		timespec now {};
+		clock_gettime (CLOCK_MONOTONIC, &now);
+		return static_cast<uint64_t> (now.tv_sec) * 1000000000u + static_cast<uint64_t> (now.tv_nsec);
+	}
+
+	void record_max_us (uint32_t &slot, uint64_t start_ns, uint64_t end_ns) noexcept
+	{
+		uint64_t us = (end_ns - start_ns) / 1000u;
+		uint32_t value = us > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t> (us);
+		if (value > slot) {
+			slot = value;
+		}
+	}
+
+	template<typename T>
+	void ensure_buffer_capacity (T *&buffer, size_t count) noexcept
+	{
+		size_t size = Helpers::multiply_with_overflow_check<size_t> (count, sizeof (T));
+		T *grown = static_cast<T*> (std::realloc (buffer, size));
+		abort_unless (grown != nullptr, "Failed to allocate the GC bridge round index");
+		buffer = grown;
+	}
+}
+
+void BridgeRound::publish (MarkCrossReferencesArgs *args) noexcept
+{
+	// Only the GC writes the round number, and rounds do not overlap.
+	uint32_t round = published_state.round + 1;
+	if (round == 0) {
+		round = 1;
+	}
+
+	// Diagnostics only, so a racing increment from the end of the previous round does not matter.
+	for (uint32_t &count : published_state.acquired) {
+		count = 0;
+	}
+	published_state.acquired_candidates = 0;
+	published_state.retained_components = 0;
+	published_state.promoted = 0;
+	published_state.promote_failures = 0;
+	published_state.lock_wait_max_us = 0;
+	published_state.same_object_max_us = 0;
+	published_state.retain_max_us = 0;
+
+	// The arguments go first, so that a thread which sees the new round also sees them.
+	__atomic_store_n (&published_args, args, __ATOMIC_RELEASE);
+	__atomic_store_n (&published_state.in_flight, round, __ATOMIC_RELEASE);
+	__atomic_store_n (&published_state.round, round, __ATOMIC_RELEASE);
+}
+
+auto BridgeRound::state () noexcept -> const BridgeRoundState*
+{
+	return &published_state;
+}
+
+auto BridgeRound::acquire (JNIEnv *env, HandleContext *context, jobject reference, uint32_t *round) noexcept -> AcquireResult
+{
+	abort_if_invalid_pointer_argument (env, "env");
+	abort_if_invalid_pointer_argument (context, "context");
+	abort_if_invalid_pointer_argument (round, "round");
+
+	// Under the lock, so that the bridge thread cannot delete `reference` meanwhile should it be a peer's own handle.
+	uint64_t lock_start = monotonic_ns ();
+	lock_guard guard { lock };
+	uint64_t locked = monotonic_ns ();
+	record_max_us (published_state.lock_wait_max_us, lock_start, locked);
+
+	// A weak global reference does not keep the Java object alive, so it proves nothing.
+	jobjectRefType type = env->GetObjectRefType (reference);
+	if (type != JNILocalRefType && type != JNIGlobalRefType) {
+		return AcquireResult::Unproven;
+	}
+
+	*round = __atomic_load_n (&published_state.round, __ATOMIC_ACQUIRE);
+
+	JniObjectReferenceControlBlock *control_block = context->control_block;
+	if (control_block == nullptr || control_block->handle == nullptr) {
+		return AcquireResult::NotFound;
+	}
+
+	uint64_t compare_start = monotonic_ns ();
+	bool same = env->IsSameObject (reference, control_block->handle);
+	record_max_us (published_state.same_object_max_us, compare_start, monotonic_ns ());
+	if (!same) {
+		return AcquireResult::NotFound;
+	}
+
+	MarkCrossReferencesArgs *args = __atomic_load_n (&published_args, __ATOMIC_ACQUIRE);
+	if (args != nullptr) {
+		// The phase of the previous round stays Done until the bridge thread begins this one.
+		published_state.acquired [phase == Done ? Published : phase]++;
+		index (args);
+		if (context->bridge_round == indexed_round) {
+			published_state.acquired_candidates++;
+			uint64_t retain_start = monotonic_ns ();
+			retain (env, context->bridge_component);
+			record_max_us (published_state.retain_max_us, retain_start, monotonic_ns ());
+		}
+	} else if (__atomic_load_n (&published_state.in_flight, __ATOMIC_RELAXED) != 0) {
+		published_state.acquired [Done]++;
+	}
+
+	return AcquireResult::Acquired;
+}
+
+void BridgeRound::begin (MarkCrossReferencesArgs *args) noexcept
+{
+	lock_guard guard { lock };
+
+	abort_unless (__atomic_load_n (&published_args, __ATOMIC_ACQUIRE) == args, "GC bridge round arguments must be the published ones");
+	processed_round = __atomic_load_n (&published_state.round, __ATOMIC_ACQUIRE);
+	index (args);
+	phase = Preparing;
+}
+
+void BridgeRound::enter (Phase next) noexcept
+{
+	lock_guard guard { lock };
+	phase = next;
+}
+
+bool BridgeRound::begin_weakening (size_t component) noexcept
+{
+	if ((component_flags [component] & Retained) != 0) {
+		return false;
+	}
+
+	component_flags [component] |= Weakened;
+	return true;
+}
+
+void BridgeRound::end_cleanup (size_t component) noexcept
+{
+	component_flags [component] |= Cleaned;
+}
+
+void BridgeRound::end () noexcept
+{
+	lock_guard guard { lock };
+
+	// The runtime may reuse the address of these arguments for the next round's.
+	__atomic_store_n (&published_args, nullptr, __ATOMIC_RELEASE);
+	indexed_args = nullptr;
+	phase = Done;
+}
+
+void BridgeRound::finish () noexcept
+{
+	// The managed part of the round runs managed code after the runtime has made the bridge inactive, so a collection
+	// can publish the next round before this point; its flag must stay.
+	uint32_t expected = processed_round;
+	__atomic_compare_exchange_n (&published_state.in_flight, &expected, 0, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+// Runs before the bridge thread starts preparing the round, while SCC counts are still unmodified.
+void BridgeRound::index (MarkCrossReferencesArgs *args) noexcept
+{
+	if (indexed_args == args) {
+		return;
+	}
+
+	size_t component_count = args->ComponentCount;
+	abort_unless (component_count <= UINT32_MAX, "Too many components in a GC bridge round");
+
+	if (component_count + 1 > component_capacity) {
+		size_t capacity = Helpers::add_with_overflow_check<size_t> (component_count, 1);
+		ensure_buffer_capacity (component_flags, capacity);
+		ensure_buffer_capacity (first_edges, capacity);
+		ensure_buffer_capacity (pending_components, capacity);
+		component_capacity = capacity;
+	}
+
+	if (args->CrossReferenceCount > edge_capacity) {
+		ensure_buffer_capacity (edges, args->CrossReferenceCount);
+		edge_capacity = args->CrossReferenceCount;
+	}
+
+	indexed_args = args;
+	if (++indexed_round == 0) {
+		indexed_round = 1;
+	}
+
+	for (size_t i = 0; i < component_count; i++) {
+		component_flags [i] = 0;
+		first_edges [i] = 0;
+
+		const StronglyConnectedComponent &scc = args->Components [i];
+		for (size_t j = 0; j < scc.Count; j++) {
+			HandleContext *context = scc.Contexts [j];
+			abort_unless (context != nullptr, "Context must not be null");
+			context->bridge_round = indexed_round;
+			context->bridge_component = static_cast<uint32_t> (i);
+		}
+	}
+	first_edges [component_count] = 0;
+
+	// Lay the cross references out as per-component successor lists.
+	for (size_t i = 0; i < args->CrossReferenceCount; i++) {
+		const ComponentCrossReference &xref = args->CrossReferences [i];
+		abort_unless (xref.SourceGroupIndex < component_count && xref.DestinationGroupIndex < component_count, "Cross reference must point at components of the round");
+		first_edges [xref.SourceGroupIndex + 1]++;
+	}
+
+	for (size_t i = 0; i < component_count; i++) {
+		first_edges [i + 1] += first_edges [i];
+		pending_components [i] = first_edges [i];
+	}
+
+	for (size_t i = 0; i < args->CrossReferenceCount; i++) {
+		const ComponentCrossReference &xref = args->CrossReferences [i];
+		edges [pending_components [xref.SourceGroupIndex]++] = xref.DestinationGroupIndex;
+	}
+}
+
+void BridgeRound::retain (JNIEnv *env, size_t component) noexcept
+{
+	if ((component_flags [component] & Retained) != 0) {
+		return;
+	}
+
+	component_flags [component] |= Retained;
+	published_state.retained_components++;
+	size_t pending_count = 0;
+	pending_components [pending_count++] = component;
+
+	while (pending_count > 0) {
+		size_t current = pending_components [--pending_count];
+
+		// A component that is not weakened yet is left strong by the bridge thread, and a cleaned one is strong again.
+		if ((component_flags [current] & (Weakened | Cleaned)) == Weakened) {
+			const StronglyConnectedComponent &scc = indexed_args->Components [current];
+			for (size_t j = 0; j < scc.Count; j++) {
+				abort_unless (scc.Contexts [j] != nullptr, "Context must not be null");
+				promote (env, *scc.Contexts [j]);
+			}
+		}
+
+		for (size_t e = first_edges [current]; e < first_edges [current + 1]; e++) {
+			size_t next = edges [e];
+			if ((component_flags [next] & Retained) == 0) {
+				component_flags [next] |= Retained;
+				published_state.retained_components++;
+				pending_components [pending_count++] = next;
+			}
+		}
+	}
+}
+
+void BridgeRound::promote (JNIEnv *env, HandleContext &context) noexcept
+{
+	JniObjectReferenceControlBlock *control_block = context.control_block;
+	abort_unless (control_block != nullptr, "Control block must not be null");
+	if (control_block->handle_type != JNIWeakGlobalRefType) {
+		return;
+	}
+
+	jobject weak = control_block->handle;
+	jobject handle = env->NewGlobalRef (weak);
+	if (handle == nullptr) {
+		// As in BridgeProcessing::take_global_ref, null without an exception means that the Java GC has found the
+		// object unreachable, and cleanup will see the peer as collected. It is never the acquired peer itself.
+		if (env->ExceptionCheck ()) [[unlikely]] {
+			env->ExceptionDescribe ();
+			env->ExceptionClear ();
+			Helpers::abort_application (LOG_GC, "Failed to promote a weak global reference to a global reference while acquiring a peer"sv);
+		}
+		published_state.promote_failures++;
+		return;
+	}
+
+	published_state.promoted++;
+
+	if ((log_categories & LOG_GREF) != 0) [[unlikely]] {
+		OSBridge::_monodroid_gref_log_new (weak, OSBridge::get_object_ref_type (env, weak),
+			handle, OSBridge::get_object_ref_type (env, handle),
+			"acquire_peer", gettid (), "   at [[clr-gc:acquire_peer]]");
+		OSBridge::_monodroid_weak_gref_delete (weak, OSBridge::get_object_ref_type (env, weak),
+			"acquire_peer", gettid (), "   at [[clr-gc:acquire_peer]]");
+	} else {
+		OSBridge::_monodroid_gref_inc ();
+		OSBridge::_monodroid_weak_gref_dec ();
+	}
+
+	control_block->handle = handle;
+	control_block->handle_type = JNIGlobalRefType;
+	env->DeleteWeakGlobalRef (weak);
+}
 
 TemporaryPeerMap::TemporaryPeerMap (JNIEnv *jni_env, MarkCrossReferencesArgs *args) noexcept
 	: env{ jni_env },
@@ -169,9 +462,12 @@ BridgeProcessing::BridgeProcessing (MarkCrossReferencesArgs *args) noexcept
 
 void BridgeProcessing::process () noexcept
 {
+	BridgeRound::begin (cross_refs);
 	prepare_for_java_collection ();
+	BridgeRound::enter (BridgeRound::JavaCollection);
 	GCBridge::trigger_java_gc (env);
 	cleanup_after_java_collection ();
+	BridgeRound::end ();
 	log_gc_summary ();
 }
 
@@ -180,8 +476,14 @@ void BridgeProcessing::prepare_for_java_collection () noexcept
 	prepare_sccs_and_cross_references_for_java_collection ();
 
 	// Temporary peer indexes have been reset, so SCC counts are safe to use normally again.
-	// Switch global to weak references
+	// Switch global to weak references, except in the components that a thread has acquired a peer from
+	BridgeRound::enter (BridgeRound::Weakening);
 	for (size_t i = 0; i < cross_refs->ComponentCount; i++) {
+		lock_guard round_lock { BridgeRound::lock };
+		if (!BridgeRound::begin_weakening (i)) {
+			continue;
+		}
+
 		const StronglyConnectedComponent &scc = cross_refs->Components [i];
 		for (size_t j = 0; j < scc.Count; j++) {
 			const HandleContext *context = scc.Contexts [j];
@@ -404,16 +706,28 @@ void BridgeProcessing::take_weak_global_ref (const HandleContext &context) noexc
 
 void BridgeProcessing::cleanup_after_java_collection () noexcept
 {
+	BridgeRound::enter (BridgeRound::Cleanup);
 	for (size_t i = 0; i < cross_refs->ComponentCount; i++) {
 		const StronglyConnectedComponent &scc = cross_refs->Components [i];
 
-		// try to switch back to global refs to analyze what stayed alive
-		for (size_t j = 0; j < scc.Count; j++) {
-			HandleContext *context = scc.Contexts [j];
-			abort_unless (context != nullptr, "Context must not be null");
+		// try to switch back to global refs to analyze what stayed alive; a peer acquired during the round
+		// has a global reference already
+		{
+			lock_guard round_lock { BridgeRound::lock };
+			for (size_t j = 0; j < scc.Count; j++) {
+				HandleContext *context = scc.Contexts [j];
+				abort_unless (context != nullptr, "Context must not be null");
+				abort_unless (context->control_block != nullptr, "Control block must not be null");
 
-			take_global_ref (*context);
-			clear_references_if_needed (*context);
+				if (context->control_block->handle_type == JNIWeakGlobalRefType) {
+					take_global_ref (*context);
+				}
+			}
+			BridgeRound::end_cleanup (i);
+		}
+
+		for (size_t j = 0; j < scc.Count; j++) {
+			clear_references_if_needed (*scc.Contexts [j]);
 		}
 
 		abort_unless_all_collected_or_all_alive (scc);

@@ -40,6 +40,10 @@ static partial class JavaMarshalRegisteredPeers
 
 	static readonly object initializeLock = new ();
 	static bool initialized;
+	static unsafe BridgeRoundState* s_bridgeRound;
+
+	[ThreadStatic]
+	static WeakReference<object?>? t_bridgeRoundProbe;
 
 	/// <summary>
 	/// Performs the one-shot, process-global GC-bridge initialization the first time it is
@@ -55,11 +59,27 @@ static partial class JavaMarshalRegisteredPeers
 			unsafe {
 				var mark_cross_references_ftn = RuntimeNativeMethods.clr_initialize_gc_bridge (
 					&BridgeProcessingStarted, &BridgeProcessingFinished);
+				s_bridgeRound = (BridgeRoundState*) RuntimeNativeMethods.clr_gc_bridge_get_round_state ();
 				JavaMarshal.Initialize (mark_cross_references_ftn);
 			}
 
 			initialized = true;
 		}
+	}
+
+	static unsafe bool IsBridgeRoundInFlight
+		=> s_bridgeRound != null && Volatile.Read (ref s_bridgeRound->InFlight) != 0;
+
+	// Waits for the GC bridge round in flight to decide about `value` if it is one of the round's candidates. A peer
+	// that a thread reached without a JNI reference to its Java object, e.g. as the value of a ConditionalWeakTable
+	// whose key it acquired during the round, is not retained by the round: its JNI reference can be swapped and its
+	// registration freed under it. A weak reference read waits exactly when its target is a candidate.
+	internal static void WaitForBridgeRound (object value)
+	{
+		var probe = t_bridgeRoundProbe ??= new WeakReference<object?> (null);
+		probe.SetTarget (value);
+		probe.TryGetTarget (out _);
+		probe.SetTarget (null);
 	}
 
 	public static void CollectPeers ()
@@ -231,7 +251,20 @@ static partial class JavaMarshalRegisteredPeers
 			if (!RegisteredInstances.TryGetValue (key, out RegisteredPeerBucket peers))
 				return null;
 
+			// A strong reference keeps the Java object alive through a GC bridge round in flight, so the peer can be
+			// acquired without waiting for the round. Any other reference falls back to the weak reference, which waits,
+			// and so does every lookup while no round is in flight, when the weak reference does not wait.
+			bool strongReference = RuntimeFeature.GCBridgePeerAcquisition && IsBridgeRoundInFlight;
 			for (int i = peers.Count - 1; i >= 0; i--) {
+				if (strongReference) {
+					PeerAcquisition acquisition = peers [i].TryAcquire (reference, out IJavaPeerable? acquired);
+					if (acquisition == PeerAcquisition.Acquired)
+						return acquired;
+					if (acquisition == PeerAcquisition.NotFound)
+						continue;
+					strongReference = false;
+				}
+
 				if (peers [i].Target is IJavaPeerable peer
 					&& JniEnvironment.Types.IsSameObject (reference, peer.PeerReference))
 				{
@@ -252,6 +285,12 @@ static partial class JavaMarshalRegisteredPeers
 
 		if (value == null)
 			throw new ArgumentNullException (nameof (value));
+
+		// A peer acquired during a GC bridge round stays a candidate of the round until it finishes, and the weak
+		// reference reads below would wait for it while holding s_instancesLock, stalling every other lookup. A stale
+		// flag only moves that wait back under the lock.
+		if (RuntimeFeature.GCBridgePeerAcquisition && IsBridgeRoundInFlight)
+			WaitForBridgeRound (value);
 
 		// The weak reference of another peer in the bucket waits while that peer is a candidate of a GC bridge round in
 		// flight, and the wait would hold s_instancesLock, stalling every other lookup. A registration carries the control
@@ -334,6 +373,30 @@ static partial class JavaMarshalRegisteredPeers
 			}
 			return peers;
 		}
+	}
+
+	// Mirrors BridgeRoundState in the native host.
+	[StructLayout (LayoutKind.Sequential)]
+	unsafe struct BridgeRoundState
+	{
+		public uint Round;
+		public uint InFlight;
+		public fixed uint Acquired [6];
+		public uint AcquiredCandidates;
+		public uint RetainedComponents;
+		public uint Promoted;
+		public uint PromoteFailures;
+		public uint LockWaitMaxMicroseconds;
+		public uint SameObjectMaxMicroseconds;
+		public uint RetainMaxMicroseconds;
+	}
+
+	// Mirrors BridgeRound::AcquireResult in the native host.
+	enum PeerAcquisition
+	{
+		NotFound = 0,
+		Acquired = 1,
+		Unproven = 2,
 	}
 
 	struct RegisteredPeerBucket
@@ -420,6 +483,40 @@ static partial class JavaMarshalRegisteredPeers
 		public IJavaPeerable? Target
 			=> _weakReference.TryGetTarget (out var target) ? target : null;
 
+		// Reads the target through the reference tracking handle, which does not wait for a GC bridge round. The native
+		// side checks that `reference` is a strong reference to this peer's Java object and, if the peer is a candidate
+		// of the round in flight, makes the round keep it and the peers reachable from it.
+		// The native side reads the context's control block before anything shows that the peer is alive. That is safe
+		// because the caller holds s_instancesLock: a context leaves its bucket under that lock before it is freed, and
+		// a peer's control block is freed only after RemovePeer.
+		public PeerAcquisition TryAcquire (JniObjectReference reference, out IJavaPeerable? peer)
+		{
+			peer = null;
+			if (_context == null)
+				return PeerAcquisition.NotFound;
+			if (s_bridgeRound == null)
+				return PeerAcquisition.Unproven;
+
+			IntPtr env = JniEnvironment.EnvironmentPointer;
+			uint round;
+			var acquisition = (PeerAcquisition) RuntimeNativeMethods.clr_gc_bridge_acquire_peer (env, (IntPtr) _context, reference.Handle, &round);
+			if (acquisition != PeerAcquisition.Acquired)
+				return acquisition;
+
+			object? target = HandleContext.GetAssociatedGCHandle (_context).Target;
+
+			// A round published since the native call can have made the peer a candidate before this thread held it,
+			// and nothing retained it; acquiring again does. Once held, the peer cannot become a candidate.
+			while (Volatile.Read (ref s_bridgeRound->Round) != round) {
+				acquisition = (PeerAcquisition) RuntimeNativeMethods.clr_gc_bridge_acquire_peer (env, (IntPtr) _context, reference.Handle, &round);
+				if (acquisition != PeerAcquisition.Acquired)
+					return acquisition;
+			}
+
+			peer = target as IJavaPeerable;
+			return peer == null ? PeerAcquisition.NotFound : PeerAcquisition.Acquired;
+		}
+
 		public bool IsValid => _context != null;
 
 		public void Dispose ()
@@ -451,6 +548,11 @@ static partial class JavaMarshalRegisteredPeers
 		IntPtr controlBlock;
 		// The native bridge only reads the two fields above.
 		IntPtr gcHandle;
+#pragma warning disable CS0169
+		// Owned by the native bridge (BridgeRound).
+		uint bridgeRound;
+		uint bridgeComponent;
+#pragma warning restore CS0169
 
 		public int PeerIdentityHashCode => identityHashCode;
 		public IntPtr ControlBlock => controlBlock;

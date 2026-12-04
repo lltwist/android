@@ -137,6 +137,14 @@ namespace Android.Runtime
 			delegate* unmanaged<MarkCrossReferencesArgs*, void> bridge_processing_started_callback,
 			delegate* unmanaged<MarkCrossReferencesArgs*, void> bridge_processing_finished_callback);
 
+		[LibraryImport (RuntimeConstants.InternalDllName)]
+		[UnmanagedCallConv (CallConvs = new[] { typeof (CallConvCdecl) })]
+		internal static partial int clr_gc_bridge_acquire_peer (IntPtr env, IntPtr context, IntPtr reference, uint* round);
+
+		[LibraryImport (RuntimeConstants.InternalDllName)]
+		[UnmanagedCallConv (CallConvs = new[] { typeof (CallConvCdecl) })]
+		internal static partial void* clr_gc_bridge_get_round_state ();
+
 		[MethodImplAttribute(MethodImplOptions.InternalCall)]
 		internal static extern void monodroid_unhandled_exception (Exception javaException);
 

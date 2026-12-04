@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <semaphore.h>
 
 #include <jni.h>
@@ -17,6 +18,10 @@ struct HandleContext
 {
 	int32_t identity_hash_code;
 	JniObjectReferenceControlBlock *control_block;
+	void *gc_handle;
+	// Owned by BridgeRound: the last round in which the peer was a candidate, and its component in that round.
+	uint32_t bridge_round;
+	uint32_t bridge_component;
 
 	bool is_collected () const noexcept
 	{
@@ -43,6 +48,27 @@ struct MarkCrossReferencesArgs
     StronglyConnectedComponent *Components;
     size_t CrossReferenceCount;
     ComponentCrossReference *CrossReferences;
+};
+
+// Published to managed code: the number of the last GC bridge round started, never 0, and the number of the round in
+// flight, from the moment the GC hands it over until its managed processing has finished, or 0 if there is none.
+struct BridgeRoundState
+{
+	uint32_t round;
+	uint32_t in_flight;
+
+	// Diagnostics of the latest round, reset when it is published: the peers acquired while it was in flight, by
+	// the phase it was in (BridgeRound::Phase), how many of them were its candidates, the components retained, and
+	// the references promoted from weak to global back, or found collected.
+	uint32_t acquired [6];
+	uint32_t acquired_candidates;
+	uint32_t retained_components;
+	uint32_t promoted;
+	uint32_t promote_failures;
+	// The longest an acquiring thread waited for the lock, spent in IsSameObject, and spent retaining, in microseconds.
+	uint32_t lock_wait_max_us;
+	uint32_t same_object_max_us;
+	uint32_t retain_max_us;
 };
 
 using BridgeProcessingStartedFtn = void (*)(MarkCrossReferencesArgs*);

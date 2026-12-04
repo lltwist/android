@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <jni.h>
+#include <pthread.h>
 #include <string_view>
 
 #include <host/gc-bridge.hh>
@@ -57,6 +59,74 @@ private:
 	jobject *peers {};
 	size_t count {};
 	size_t capacity {};
+};
+
+// Lets a thread that holds a strong JNI reference to a peer's Java object get the peer while a bridge round is in
+// flight, instead of waiting for the round to finish. The reference keeps the Java object alive through the round's
+// Java GC, so the round cannot collect the peer. What the thread must not run into is the round swapping the global
+// reference of that peer, or of a peer reachable from it, for a weak one and back. So acquiring a peer retains its
+// component and every component reachable from it: references that are already weak become global again, and the
+// round does not weaken the others.
+class BridgeRound
+{
+public:
+	enum class AcquireResult : int32_t
+	{
+		NotFound = 0,
+		Acquired = 1,
+		Unproven = 2,
+	};
+
+	enum Phase : uint32_t
+	{
+		Published = 0,
+		Preparing = 1,
+		Weakening = 2,
+		JavaCollection = 3,
+		Cleanup = 4,
+		Done = 5,
+	};
+
+	static inline pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+	// Called by the GC with the world stopped.
+	static void publish (MarkCrossReferencesArgs *args) noexcept;
+	static auto state () noexcept -> const BridgeRoundState*;
+	static auto acquire (JNIEnv *env, HandleContext *context, jobject reference, uint32_t *round) noexcept -> AcquireResult;
+
+	// Called on the bridge processing thread; begin_weakening and end_cleanup with the lock held.
+	static void begin (MarkCrossReferencesArgs *args) noexcept;
+	static void enter (Phase next) noexcept;
+	static bool begin_weakening (size_t component) noexcept;
+	static void end_cleanup (size_t component) noexcept;
+	static void end () noexcept;
+	static void finish () noexcept;
+
+private:
+	static constexpr uint8_t Retained = 1u << 0;
+	static constexpr uint8_t Weakened = 1u << 1;
+	static constexpr uint8_t Cleaned = 1u << 2;
+
+	static inline BridgeRoundState published_state {};
+	static inline MarkCrossReferencesArgs *published_args = nullptr;
+
+	// Bridge thread only.
+	static inline uint32_t processed_round = 0;
+
+	// Guarded by the lock.
+	static inline Phase phase = Done;
+	static inline MarkCrossReferencesArgs *indexed_args = nullptr;
+	static inline uint32_t indexed_round = 0;
+	static inline size_t component_capacity = 0;
+	static inline uint8_t *component_flags = nullptr;
+	static inline size_t *first_edges = nullptr;
+	static inline size_t *pending_components = nullptr;
+	static inline size_t edge_capacity = 0;
+	static inline size_t *edges = nullptr;
+
+	static void index (MarkCrossReferencesArgs *args) noexcept;
+	static void retain (JNIEnv *env, size_t component) noexcept;
+	static void promote (JNIEnv *env, HandleContext &context) noexcept;
 };
 
 class BridgeProcessing

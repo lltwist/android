@@ -20,6 +20,8 @@ extern "C" {
 	BridgeProcessingFtn clr_initialize_gc_bridge (
 		BridgeProcessingStartedFtn bridge_processing_started_callback,
 		BridgeProcessingFinishedFtn mark_cross_references_callback) noexcept;
+	int32_t clr_gc_bridge_acquire_peer (JNIEnv *env, HandleContext *context, jobject reference, uint32_t *round) noexcept;
+	const BridgeRoundState* clr_gc_bridge_get_round_state () noexcept;
 	void monodroid_log (xamarin::android::LogLevel level, LogCategories category, const char *message) noexcept;
 	char* monodroid_TypeManager_get_java_class_name (jclass klass) noexcept;
 	void monodroid_free (void *ptr) noexcept;

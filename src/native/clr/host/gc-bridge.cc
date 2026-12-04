@@ -95,6 +95,7 @@ void GCBridge::mark_cross_references (MarkCrossReferencesArgs *args) noexcept
 	abort_unless (args->CrossReferences != nullptr || args->CrossReferenceCount == 0, "CrossReferences must not be null if CrossReferenceCount is greater than 0");
 	log_mark_cross_references_args_if_enabled (args);
 
+	BridgeRound::publish (args);
 	publish_shared_args (args);
 }
 
@@ -113,6 +114,7 @@ void GCBridge::bridge_processing () noexcept
 		bridge_processing.process ();
 
 		bridge_processing_finished_callback (args);
+		BridgeRound::finish ();
 	}
 }
 

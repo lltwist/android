@@ -88,6 +88,12 @@ namespace {
 		if (entrypoint_name == "clr_initialize_gc_bridge"sv) {
 			return reinterpret_cast<void*> (&clr_initialize_gc_bridge);
 		}
+		if (entrypoint_name == "clr_gc_bridge_acquire_peer"sv) {
+			return reinterpret_cast<void*> (&clr_gc_bridge_acquire_peer);
+		}
+		if (entrypoint_name == "clr_gc_bridge_get_round_state"sv) {
+			return reinterpret_cast<void*> (&clr_gc_bridge_get_round_state);
+		}
 		if (entrypoint_name == "_monodroid_weak_gref_dec"sv) {
 			return reinterpret_cast<void*> (&_monodroid_weak_gref_dec);
 		}

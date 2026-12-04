@@ -1,3 +1,4 @@
+#include <host/bridge-processing.hh>
 #include <host/gc-bridge.hh>
 #include <host/host-common.hh>
 #include <host/os-bridge.hh>
@@ -49,6 +50,16 @@ BridgeProcessingFtn clr_initialize_gc_bridge (
 	BridgeProcessingFinishedFtn bridge_processing_finished_callback) noexcept
 {
 	return GCBridge::initialize_callback (bridge_processing_started_callback, bridge_processing_finished_callback);
+}
+
+int32_t clr_gc_bridge_acquire_peer (JNIEnv *env, HandleContext *context, jobject reference, uint32_t *round) noexcept
+{
+	return static_cast<int32_t> (BridgeRound::acquire (env, context, reference, round));
+}
+
+const BridgeRoundState* clr_gc_bridge_get_round_state () noexcept
+{
+	return BridgeRound::state ();
 }
 
 void monodroid_log (LogLevel level, LogCategories category, const char *message) noexcept

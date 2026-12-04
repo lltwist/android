@@ -17,6 +17,7 @@ static class RuntimeFeature
 	const bool ManagedToJavaUsesAssemblyFullNameEnabledByDefault = false;
 	const bool GCBridgeContextValidationEnabledByDefault = false;
 	const bool GCBridgeStatisticsEnabledByDefault = false;
+	const bool GCBridgePeerAcquisitionEnabledByDefault = false;
 
 	const string FeatureSwitchPrefix = "Microsoft.Android.Runtime.RuntimeFeature.";
 	const string StartupHookProviderSwitch = "System.StartupHookProvider.IsSupported";
@@ -25,6 +26,12 @@ static class RuntimeFeature
 	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (GCBridgeStatistics)}")]
 	internal static bool GCBridgeStatistics { get; } =
 		AppContext.TryGetSwitch ($"{FeatureSwitchPrefix}{nameof (GCBridgeStatistics)}", out bool isEnabled) ? isEnabled : GCBridgeStatisticsEnabledByDefault;
+
+	// A thread that holds a strong JNI reference to a peer's Java object gets the peer during a GC bridge round without
+	// waiting for the round, which retains the peer and the peers reachable from it. Off: the lookups wait as before.
+	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (GCBridgePeerAcquisition)}")]
+	internal static bool GCBridgePeerAcquisition { get; } =
+		AppContext.TryGetSwitch ($"{FeatureSwitchPrefix}{nameof (GCBridgePeerAcquisition)}", out bool isEnabled) ? isEnabled : GCBridgePeerAcquisitionEnabledByDefault;
 
 	[FeatureSwitchDefinition ($"{FeatureSwitchPrefix}{nameof (IsMonoRuntime)}")]
 	internal static bool IsMonoRuntime { get; } =
