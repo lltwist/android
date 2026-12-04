@@ -17,7 +17,7 @@ static class RuntimeFeature
 	const bool ManagedToJavaUsesAssemblyFullNameEnabledByDefault = false;
 	const bool GCBridgeContextValidationEnabledByDefault = false;
 	const bool GCBridgeStatisticsEnabledByDefault = false;
-	const bool GCBridgePeerAcquisitionEnabledByDefault = false;
+	const bool GCBridgePeerAcquisitionEnabledByDefault = true;
 
 	const string FeatureSwitchPrefix = "Microsoft.Android.Runtime.RuntimeFeature.";
 	const string StartupHookProviderSwitch = "System.StartupHookProvider.IsSupported";
