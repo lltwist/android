@@ -38,6 +38,7 @@ public class TrimmableTypeMap
 	readonly ConcurrentDictionary<Type, JavaPeerProxy> _proxyCache = new ();
 	readonly ConcurrentDictionary<string, object> _jniProxyCache = new (StringComparer.Ordinal);
 	readonly ConcurrentDictionary<(string ClassName, Type TargetType), JavaPeerProxy> _interfaceProxyCache = new ();
+	readonly ConcurrentDictionary<Type, SealedTargetClass> _sealedTargetCache = new ();
 
 	TrimmableTypeMap (ITypeMap typeMap)
 	{
@@ -258,27 +259,76 @@ public class TrimmableTypeMap
 		out JavaPeerProxy? proxy)
 	{
 		proxy = null;
-		// App peers can use class loaders which differ from the runtime fallback loader.
-		// The generator marks only sealed Mono.Android targets as safe for this lookup.
-		if (targetType is null ||
-				!targetType.IsSealed ||
-				GetProxyForManagedType (targetType) is not { IsSealed: true } targetProxy) {
+		if (targetType is null || !targetType.IsSealed) {
 			return false;
 		}
 
-		var targetClass = default (JniObjectReference);
-		try {
-			targetClass = JniEnvironment.Types.FindClass (targetProxy.JniName);
-			var reference = new JniObjectReference (handle);
-			if (JniEnvironment.Types.IsInstanceOf (reference, targetClass)) {
-				proxy = targetProxy;
-			}
-			return true;
-		} catch (Java.Lang.ClassNotFoundException) {
+		var target = GetSealedTargetClass (targetType);
+		if (target.Proxy is null) {
 			return false;
-		} finally {
-			JniObjectReference.Dispose (ref targetClass);
 		}
+
+		if (JniEnvironment.Types.IsInstanceOf (new JniObjectReference (handle), target.JavaClass)) {
+			proxy = target.Proxy;
+		}
+		return true;
+	}
+
+	// FindClass converts the class name to UTF-8 and goes through the class loader on every call,
+	// so it is paid once per sealed type instead of once per peer.
+	SealedTargetClass GetSealedTargetClass (Type targetType)
+	{
+		if (_sealedTargetCache.TryGetValue (targetType, out var cached)) {
+			return cached;
+		}
+
+		var created = CreateSealedTargetClass (targetType);
+		if (created is null) {
+			return SealedTargetClass.None;
+		}
+		if (_sealedTargetCache.TryAdd (targetType, created)) {
+			return created;
+		}
+
+		var javaClass = created.JavaClass;
+		JniObjectReference.Dispose (ref javaClass);
+		return _sealedTargetCache [targetType];
+	}
+
+	// Returns null when FindClass fails, so the lookup is tried again for the next peer instead of being cached.
+	SealedTargetClass? CreateSealedTargetClass (Type targetType)
+	{
+		// App peers can use class loaders which differ from the runtime fallback loader.
+		// The generator marks only sealed Mono.Android targets as safe for this lookup. A generator from an SDK
+		// that predates IsSealed leaves it false on every proxy, so a Mono.Android target counts as safe too.
+		if (GetProxyForManagedType (targetType) is not { } targetProxy ||
+				!(targetProxy.IsSealed || targetType.Assembly == typeof (Java.Lang.Object).Assembly)) {
+			return SealedTargetClass.None;
+		}
+
+		var localClass = default (JniObjectReference);
+		try {
+			localClass = JniEnvironment.Types.FindClass (targetProxy.JniName);
+			return new SealedTargetClass (targetProxy, localClass.NewGlobalRef ());
+		} catch (Java.Lang.ClassNotFoundException) {
+			return null;
+		} finally {
+			JniObjectReference.Dispose (ref localClass);
+		}
+	}
+
+	sealed class SealedTargetClass
+	{
+		public static readonly SealedTargetClass None = new (null, default);
+
+		public SealedTargetClass (JavaPeerProxy? proxy, JniObjectReference javaClass)
+		{
+			Proxy = proxy;
+			JavaClass = javaClass;
+		}
+
+		public JavaPeerProxy? Proxy { get; }
+		public JniObjectReference JavaClass { get; }
 	}
 
 	JavaPeerProxy? TryGetProxyFromHierarchy (IntPtr handle, Type? targetType)
